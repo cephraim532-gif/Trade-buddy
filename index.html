@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Trade Buddy — Exness Multi-Pair Control Center</title>
+  <style>
+    :root {
+      --bg-navy: #070d19;
+      --panel-navy: #0e182d;
+      --panel-hover: #142240;
+      --gold: #f5b942;
+      --gold-soft: rgba(245, 185, 66, 0.14);
+      --border: rgba(245, 185, 66, 0.22);
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --green: #22c55e;
+      --red: #ef4444;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+
+    body {
+      background: radial-gradient(circle at top right, #132347 0%, var(--bg-navy) 55%);
+      color: var(--text-main);
+      min-height: 100vh;
+      padding: 18px;
+    }
+
+    .container { max-width: 980px; margin: 0 auto; }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      background: var(--panel-navy);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 20px;
+      margin-bottom: 18px;
+    }
+
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-badge {
+      width: 40px; height: 40px; border-radius: 10px;
+      background: var(--gold-soft); border: 1px solid var(--gold);
+      color: var(--gold); font-weight: 800; display: grid; place-items: center;
+    }
+    .brand h1 { font-size: 1.25rem; color: var(--gold); letter-spacing: 0.4px; }
+    .brand p { font-size: 0.82rem; color: var(--text-muted); }
+
+    .status-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pill {
+      padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 700;
+      border: 1px solid var(--border); background: var(--bg-navy);
+    }
+    .pill.on { color: var(--green); border-color: rgba(34, 197, 94, 0.45); }
+    .pill.off { color: var(--red); border-color: rgba(239, 68, 68, 0.45); }
+
+    button {
+      cursor: pointer; border: none; border-radius: 10px;
+      padding: 10px 16px; font-weight: 700; font-size: 0.88rem;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+    button:active { transform: scale(0.98); }
+    .btn-gold { background: var(--gold); color: #070d19; }
+    .btn-outline { background: transparent; color: var(--gold); border: 1px solid var(--gold); }
+    .btn-danger { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 18px; }
+    .card {
+      background: var(--panel-navy); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px;
+    }
+    .card h2 { font-size: 1rem; color: var(--gold); margin-bottom: 14px; }
+
+    .field { margin-bottom: 13px; }
+    label { display: block; font-size: 0.82rem; color: var(--text-muted); margin-bottom: 6px; }
+    input, select {
+      width: 100%; padding: 10px 12px; border-radius: 9px;
+      background: var(--bg-navy); color: var(--text-main);
+      border: 1px solid rgba(148, 163, 184, 0.25); font-size: 0.92rem;
+    }
+    input:focus, select:focus { outline: none; border-color: var(--gold); }
+
+    .toggle-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 12px; background: var(--bg-navy); border-radius: 9px;
+      margin-bottom: 10px; border: 1px solid rgba(148, 163, 184, 0.15);
+    }
+    .toggle-row span { font-size: 0.86rem; }
+    .toggle-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--gold); }
+
+    .pairs-box { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .pair-tag {
+      padding: 6px 10px; border-radius: 8px; font-size: 0.82rem; font-weight: 700;
+      background: var(--gold-soft); color: var(--gold); border: 1px solid var(--border);
+    }
+
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+
+    pre {
+      background: var(--bg-navy); border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px; font-size: 0.8rem; color: #e2e8f0;
+      overflow-x: auto; white-space: pre-wrap; word-break: break-word;
+    }
+
+    .toast {
+      margin-top: 10px; font-size: 0.84rem; color: var(--green); min-height: 20px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-badge">TB</div>
+        <div>
+          <h1>TRADE BUDDY</h1>
+          <p>Exness Multi-Pair Strategy Control • Session + PoC + AMD</p>
+        </div>
+      </div>
+      <div class="status-controls">
+        <span id="modePill" class="pill">DEMO MODE</span>
+        <span id="botPill" class="pill off">BOT: PAUSED</span>
+        <button id="toggleBotBtn" class="btn-gold">Turn Bot ON</button>
+      </div>
+    </header>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Markets & Execution Settings</h2>
+
+        <div class="field">
+          <label for="accountMode">Exness Account Environment</label>
+          <select id="accountMode">
+            <option value="DEMO">Exness Demo (Recommended First)</option>
+            <option value="LIVE">Exness Live</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="timeframe">Chart Timeframe</label>
+          <select id="timeframe">
+            <option value="5">5 Minutes (5m)</option>
+            <option value="15">15 Minutes (15m)</option>
+            <option value="30" selected>30 Minutes (30m — Session Breaks)</option>
+            <option value="60">1 Hour (1H)</option>
+            <option value="240">4 Hours (4H)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="pairsInput">Active Pairs (Comma-Separated, Multi-Asset)</label>
+          <input id="pairsInput" type="text" value="BTCUSD, XAUUSD, EURUSD" />
+          <div id="pairTags" class="pairs-box"></div>
+        </div>
+
+        <div class="field">
+          <label for="sizingType">Position Sizing Mode</label>
+          <select id="sizingType">
+            <option value="RISK_PCT">Risk % of Balance Per Trade</option>
+            <option value="FIXED_LOT">Fixed Lot Size</option>
+            <option value="FIXED_USD">Fixed Dollar Trade Amount ($)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label id="sizingValueLabel" for="sizingValue">Risk Per Trade (%)</label>
+          <input id="sizingValue" type="number" step="0.1" min="0.01" value="1.0" />
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Stop-Loss, Take-Profit & Guardrails</h2>
+
+        <div class="field">
+          <label for="slAtrMult">Stop-Loss Buffer Beyond Sweep Wick (x ATR)</label>
+          <input id="slAtrMult" type="number" step="0.05" min="0.1" value="0.60" />
+        </div>
+
+        <div class="field">
+          <label for="rrRatio">Take-Profit Risk-to-Reward Ratio (1 : R)</label>
+          <input id="rrRatio" type="number" step="0.1" min="0.5" value="2.5" />
+        </div>
+
+        <div class="field">
+          <label for="pocAtrMult">PoC Retest Buffer Zone (x ATR)</label>
+          <input id="pocAtrMult" type="number" step="0.05" min="0.05" value="0.35" />
+        </div>
+
+        <div class="toggle-row">
+          <span>Block Weekend Trades (Sat/Sun)</span>
+          <input id="blockWeekend" type="checkbox" checked />
+        </div>
+
+        <div class="toggle-row">
+          <span>Chop / Min Session Range Filter</span>
+          <input id="chopFilter" type="checkbox" checked />
+        </div>
+
+        <div class="toggle-row">
+          <span>Move Stop-Loss to Break-Even at 1R</span>
+          <input id="beAt1R" type="checkbox" checked />
+        </div>
+
+        <div class="actions">
+          <button id="saveBtn" class="btn-gold">Save Settings</button>
+          <button id="resetBtn" class="btn-outline">Reset Defaults</button>
+          <button id="copyJsonBtn" class="btn-danger">Copy Config JSON</button>
+        </div>
+        <div id="toast" class="toast"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Live Trade Buddy Config Payload (Ready for Bot / Webhook)</h2>
+      <pre id="configPreview"></pre>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = "trade_buddy_config_v1";
+    const DEFAULTS = {
+      botActive: false,
+      accountMode: "DEMO",
+      timeframe: "30",
+      pairs: ["BTCUSD", "XAUUSD", "EURUSD"],
+      sizingType: "RISK_PCT",
+      sizingValue: 1.0,
+      slAtrMult: 0.60,
+      rrRatio: 2.5,
+      pocAtrMult: 0.35,
+      blockWeekend: true,
+      chopFilter: true,
+      beAt1R: true
+    };
+
+    const els = {
+      accountMode: document.getElementById("accountMode"),
+      timeframe: document.getElementById("timeframe"),
+      pairsInput: document.getElementById("pairsInput"),
+      pairTags: document.getElementById("pairTags"),
+      sizingType: document.getElementById("sizingType"),
+      sizingValue: document.getElementById("sizingValue"),
+      sizingValueLabel: document.getElementById("sizingValueLabel"),
+      slAtrMult: document.getElementById("slAtrMult"),
+      rrRatio: document.getElementById("rrRatio"),
+      pocAtrMult: document.getElementById("pocAtrMult"),
+      blockWeekend: document.getElementById("blockWeekend"),
+      chopFilter: document.getElementById("chopFilter"),
+      beAt1R: document.getElementById("beAt1R"),
+      botPill: document.getElementById("botPill"),
+      modePill: document.getElementById("modePill"),
+      toggleBotBtn: document.getElementById("toggleBotBtn"),
+      saveBtn: document.getElementById("saveBtn"),
+      resetBtn: document.getElementById("resetBtn"),
+      copyJsonBtn: document.getElementById("copyJsonBtn"),
+      configPreview: document.getElementById("configPreview"),
+      toast: document.getElementById("toast")
+    };
+
+    function loadConfig() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? { ...DEFAULTS, ...JSON.parse(raw) } : { ...DEFAULTS };
+      } catch {
+        return { ...DEFAULTS };
+      }
+    }
+
+    let state = loadConfig();
+
+    function updateSizingLabel() {
+      if (els.sizingType.value === "RISK_PCT") els.sizingValueLabel.textContent = "Risk Per Trade (%)";
+      else if (els.sizingType.value === "FIXED_LOT") els.sizingValueLabel.textContent = "Fixed Lot Size (e.g., 0.01)";
+      else els.sizingValueLabel.textContent = "Fixed Trade Amount ($ USD)";
+    }
+
+    function parsePairs(text) {
+      return text.split(",").map(s => s.trim().toUpperCase()).filter(Boolean);
+    }
+
+    function syncFormToState() {
+      state.accountMode = els.accountMode.value;
+      state.timeframe = els.timeframe.value;
+      state.pairs = parsePairs(els.pairsInput.value);
+      state.sizingType = els.sizingType.value;
+      state.sizingValue = Number(els.sizingValue.value) || 1;
+      state.slAtrMult = Number(els.slAtrMult.value) || 0.6;
+      state.rrRatio = Number(els.rrRatio.value) || 2.5;
+      state.pocAtrMult = Number(els.pocAtrMult.value) || 0.35;
+      state.blockWeekend = els.blockWeekend.checked;
+      state.chopFilter = els.chopFilter.checked;
+      state.beAt1R = els.beAt1R.checked;
+    }
+
+    function renderUI() {
+      els.accountMode.value = state.accountMode;
+      els.timeframe.value = state.timeframe;
+      els.pairsInput.value = state.pairs.join(", ");
+      els.sizingType.value = state.sizingType;
+      els.sizingValue.value = state.sizingValue;
+      els.slAtrMult.value = state.slAtrMult;
+      els.rrRatio.value = state.rrRatio;
+      els.pocAtrMult.value = state.pocAtrMult;
+      els.blockWeekend.checked = state.blockWeekend;
+      els.chopFilter.checked = state.chopFilter;
+      els.beAt1R.checked = state.beAt1R;
+
+      updateSizingLabel();
+
+      els.pairTags.innerHTML = "";
+      state.pairs.forEach(p => {
+        const tag = document.createElement("span");
+        tag.className = "pair-tag";
+        tag.textContent = p;
+        els.pairTags.appendChild(tag);
+      });
+
+      els.modePill.textContent = state.accountMode === "LIVE" ? "LIVE ACCOUNT" : "DEMO MODE";
+      els.modePill.style.color = state.accountMode === "LIVE" ? "#f5b942" : "#94a3b8";
+
+      if (state.botActive) {
+        els.botPill.textContent = "BOT: ACTIVE";
+        els.botPill.className = "pill on";
+        els.toggleBotBtn.textContent = "Pause Bot";
+        els.toggleBotBtn.className = "btn-outline";
+      } else {
+        els.botPill.textContent = "BOT: PAUSED";
+        els.botPill.className = "pill off";
+        els.toggleBotBtn.textContent = "Turn Bot ON";
+        els.toggleBotBtn.className = "btn-gold";
+      }
+
+      els.configPreview.textContent = JSON.stringify({ bot: "Trade Buddy", ...state }, null, 2);
+    }
+
+    function showToast(msg) {
+      els.toast.textContent = msg;
+      setTimeout(() => { els.toast.textContent = ""; }, 2600);
+    }
+
+    els.sizingType.addEventListener("change", () => {
+      updateSizingLabel();
+      syncFormToState();
+      renderUI();
+    });
+
+    [
+      els.accountMode, els.timeframe, els.pairsInput, els.sizingValue,
+      els.slAtrMult, els.rrRatio, els.pocAtrMult,
+      els.blockWeekend, els.chopFilter, els.beAt1R
+    ].forEach(input => {
+      input.addEventListener("change", () => {
+        syncFormToState();
+        renderUI();
+      });
+    });
+
+    els.toggleBotBtn.addEventListener("click", () => {
+      state.botActive = !state.botActive;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      renderUI();
+      showToast(state.botActive ? "Trade Buddy set to ACTIVE (saved)." : "Trade Buddy PAUSED (saved).");
+    });
+
+    els.saveBtn.addEventListener("click", () => {
+      syncFormToState();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      renderUI();
+      showToast("Settings saved to browser storage.");
+    });
+
+    els.resetBtn.addEventListener("click", () => {
+      state = { ...DEFAULTS };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      renderUI();
+      showToast("Reset to default Trade Buddy settings.");
+    });
+
+    els.copyJsonBtn.addEventListener("click", async () => {
+      syncFormToState();
+      const text = JSON.stringify({ bot: "Trade Buddy", ...state }, null, 2);
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast("Config JSON copied to clipboard.");
+      } catch {
+        showToast("Select and copy from the JSON box below.");
+      }
+    });
+
+    renderUI();
+  </script>
+</body>
+  </html>
+  
