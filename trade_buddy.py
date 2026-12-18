@@ -9,6 +9,8 @@ TELEGRAM_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 TD_KEY = os.environ.get("TWELVEDATA_API_KEY", "").strip()
 
+VORR9_LOOKBACK = 9
+
 
 def http_get_json(url: str) -> dict | list:
     req = urllib.request.Request(url, headers={"User-Agent": "TradeBuddy/1.0"})
@@ -51,7 +53,14 @@ def fetch_twelvedata_30m(symbol: str, outputsize: int = 24) -> list[dict]:
     ]
 
 
-def range_poc_amd(candles: list[dict], bins: int = 12) -> tuple[str, float, float, float, float]:
+def calc_vorr9(candles: list[dict], length: int = VORR9_LOOKBACK) -> float:
+    window = candles[-length:] if len(candles) >= length else candles
+    return sum(c["close"] for c in window) / len(window)
+
+
+def range_poc_amd(
+    candles: list[dict], bins: int = 12, vorr9_length: int = VORR9_LOOKBACK
+) -> tuple[str, float, float, float, float, float]:
     latest = candles[-1]
     prior = candles[:-1]
     hi = max(c["high"] for c in prior)
@@ -63,13 +72,14 @@ def range_poc_amd(candles: list[dict], bins: int = 12) -> tuple[str, float, floa
         idx = min(bins - 1, max(0, int((mid - lo) / step)))
         buckets[idx] += c["volume"]
     poc = lo + (max(range(bins), key=lambda i: buckets[i]) + 0.5) * step
+    vorr9 = calc_vorr9(prior, vorr9_length)
     if latest["low"] < lo and latest["close"] > poc:
         state = "BULLISH AMD"
     elif latest["high"] > hi and latest["close"] < poc:
         state = "BEARISH AMD"
     else:
         state = "NO SETUP"
-    return state, lo, hi, poc, latest["close"]
+    return state, lo, hi, poc, latest["close"], vorr9
 
 
 def main() -> None:
@@ -88,8 +98,13 @@ def main() -> None:
 
     triggered = []
     for label, candles in feeds:
-        state, lo, hi, poc, close = range_poc_amd(candles)
-        lines.append(f"{label}: {state} | R:{lo:.2f}-{hi:.2f} | PoC:{poc:.2f} | C:{close:.2f}")
+        state, lo, hi, poc, close, vorr9 = range_poc_amd(candles)
+        fmt = ".5f" if label == "EUR/USD" else ".2f"
+        ts = candles[-1]["time"]
+        lines.append(
+            f"{label} ({ts}): {state} | R:{lo:{fmt}}-{hi:{fmt}} | "
+            f"PoC:{poc:{fmt}} | V9:{vorr9:{fmt}} | C:{close:{fmt}}"
+        )
         print(lines[-1])
         if state != "NO SETUP":
             triggered.append(label)
@@ -103,4 +118,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-    
+        
