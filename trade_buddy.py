@@ -1,7 +1,34 @@
+import json
 import os
 import time
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
-import requests
+
+
+def _http_get_json(url: str, params: dict[str, object] | None = None, timeout: int = 20) -> dict:
+    if params:
+        query = urllib.parse.urlencode(params)
+        sep = "&" if "?" in url else "?"
+        url = f"{url}{sep}{query}"
+    req = urllib.request.Request(url, headers={"User-Agent": "TradeBuddy/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _http_post_json(url: str, payload: dict[str, object], timeout: int = 20) -> dict:
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "TradeBuddy/1.0",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
 
 
 def parse_utc_candle_time(ts: str) -> datetime | None:
@@ -17,16 +44,16 @@ def fetch_twelvedata_30m(pair: str, outputsize: int = 30) -> list[dict]:
     api_key = os.getenv("TWELVEDATA_API_KEY", "").strip()
     if not api_key:
         return []
-    url = "https://api.twelvedata.com/time_series"
-    params = {
-        "symbol": pair,
-        "interval": "30min",
-        "outputsize": outputsize,
-        "apikey": api_key,
-    }
-    resp = requests.get(url, params=params, timeout=20)
-    resp.raise_for_status()
-    data = resp.json()
+    data = _http_get_json(
+        "https://api.twelvedata.com/time_series",
+        params={
+            "symbol": pair,
+            "interval": "30min",
+            "outputsize": outputsize,
+            "apikey": api_key,
+        },
+        timeout=20,
+    )
     values = data.get("values") or []
     candles = []
     for row in reversed(values):
@@ -82,8 +109,7 @@ def send_telegram(text: str) -> None:
         print("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID; skipping send.")
         return
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    resp = requests.post(url, json={"chat_id": chat_id, "text": text}, timeout=20)
-    resp.raise_for_status()
+    _http_post_json(url, {"chat_id": chat_id, "text": text}, timeout=20)
 
 
 def main() -> None:
@@ -116,5 +142,33 @@ def main() -> None:
             print(line)
             continue
 
-        state, lo, hi, poc, close, vorr9 = range_
-        
+        state, lo, hi, poc, close, vorr9 = range_poc_amd_state(candles)
+        fmt = ".5f" if label == "EUR/USD" else ".2f"
+        ts = candles[-1]["time"]
+        candle_dt = parse_utc_candle_time(ts)
+        is_future = candle_dt is not None and candle_dt > now_utc
+        flag = " [FUTURE_TS]" if is_future else ""
+
+        line = (
+            f"{label} ({ts}{flag}): {state} | R:{lo:{fmt}}-{hi:{fmt}} | "
+            f"PoC:{poc:{fmt}} | V9:{vorr9:{fmt}} | C:{close:{fmt}}"
+        )
+        lines.append(line)
+        print(line)
+
+        if state != "NO SETUP" and not is_future:
+            triggered.append(label)
+
+    if in_window and triggered:
+        send_telegram("\n".join(lines))
+        print("Sent alert for:", ", ".join(triggered))
+    elif in_window and send_heartbeat:
+        send_telegram("\n".join(lines) + "\nStatus: NO SETUP (heartbeat)")
+        print("Sent heartbeat status.")
+    else:
+        print("No alert sent (outside window, future candle, or no setup).")
+
+
+if __name__ == "__main__":
+    main()
+    
