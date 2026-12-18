@@ -50,6 +50,7 @@ def fetch_twelvedata_30m(pair: str, outputsize: int = 30) -> list[dict]:
             "symbol": pair,
             "interval": "30min",
             "outputsize": outputsize,
+            "timezone": "UTC",
             "apikey": api_key,
         },
         timeout=20,
@@ -146,7 +147,8 @@ def main() -> None:
         fmt = ".5f" if label == "EUR/USD" else ".2f"
         ts = candles[-1]["time"]
         candle_dt = parse_utc_candle_time(ts)
-        is_future = candle_dt is not None and candle_dt > now_utc
+        skew_seconds = (candle_dt - now_utc).total_seconds() if candle_dt else 0.0
+        is_future = skew_seconds > 300
         flag = " [FUTURE_TS]" if is_future else ""
 
         line = (
@@ -171,4 +173,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-    
+        
