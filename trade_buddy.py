@@ -11,7 +11,7 @@ def _http_get_json(
 ) -> list | dict:
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
-    req = urllib.request.Request(url, headers={"User-Agent": "TradeBuddy/2.2"})
+    req = urllib.request.Request(url, headers={"User-Agent": "TradeBuddy/2.3"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -25,11 +25,43 @@ def _http_post_json(url: str, payload: dict[str, object], timeout: int = 20) -> 
     req = urllib.request.Request(
         url,
         data=body,
-        headers={"Content-Type": "application/json", "User-Agent": "TradeBuddy/2.2"},
+        headers={"Content-Type": "application/json", "User-Agent": "TradeBuddy/2.3"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_twelvedata_btc_30m(outputsize: int = 30) -> list[dict]:
+    api_key = os.getenv("TWELVEDATA_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("Missing TWELVEDATA_API_KEY secret.")
+    data = _http_get_json(
+        "https://api.twelvedata.com/time_series",
+        params={
+            "symbol": "BTC/USD",
+            "interval": "30min",
+            "outputsize": outputsize,
+            "timezone": "UTC",
+            "apikey": api_key,
+        },
+    )
+    if not isinstance(data, dict) or data.get("status") == "error":
+        raise RuntimeError(f"Twelve Data error: {data}")
+    rows = data.get("values") or []
+    candles = []
+    for row in reversed(rows):
+        candles.append(
+            {
+                "time": str(row["datetime"]),
+                "open": float(row["open"]),
+                "high": float(row["high"]),
+                "low": float(row["low"]),
+                "close": float(row["close"]),
+                "volume": float(row.get("volume") or 1.0),
+            }
+        )
+    return candles
 
 
 def fetch_coinbase_btc_30m(limit: int = 30) -> list[dict]:
@@ -53,30 +85,6 @@ def fetch_coinbase_btc_30m(limit: int = 30) -> list[dict]:
                 "open": float(r[3]),
                 "close": float(r[4]),
                 "volume": float(r[5]),
-            }
-        )
-    return candles
-
-
-def fetch_cryptocompare_btc_30m(limit: int = 30) -> list[dict]:
-    data = _http_get_json(
-        "https://min-api.cryptocompare.com/data/v2/histohour",
-        params={"fsym": "BTC", "tsym": "USD", "limit": limit},
-    )
-    rows = ((data or {}).get("Data") or {}).get("Data") or []
-    candles = []
-    for r in rows:
-        ts_str = datetime.fromtimestamp(int(r["time"]), tz=timezone.utc).strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
-        candles.append(
-            {
-                "time": ts_str,
-                "low": float(r["low"]),
-                "high": float(r["high"]),
-                "open": float(r["open"]),
-                "close": float(r["close"]),
-                "volume": float(r.get("volumeto") or r.get("volumefrom") or 1.0),
             }
         )
     return candles
@@ -137,13 +145,13 @@ def main() -> None:
     in_window = 7 <= now_utc.hour < 16
     send_heartbeat = os.getenv("SEND_HEARTBEAT", "1") == "1"
 
-    source = "COINBASE"
+    source = "TWELVEDATA"
     try:
-        candles = fetch_coinbase_btc_30m(limit=30)
+        candles = fetch_twelvedata_btc_30m(outputsize=30)
     except Exception as exc:
-        print(f"Coinbase error: {exc}")
-        candles = fetch_cryptocompare_btc_30m(limit=30)
-        source = "CRYPTOCOMPARE_1H"
+        print(f"Twelve Data error: {exc}")
+        candles = fetch_coinbase_btc_30m(limit=30)
+        source = "COINBASE"
 
     if len(candles) < 2:
         print("BTCUSDT: NO DATA")
@@ -161,7 +169,7 @@ def main() -> None:
 
     msg = "\n".join(
         [
-            f"Trade Buddy BTC | {now_utc.strftime('%Y-%m-%d %H:%M UTC')}",
+            f"Trade Buddy BTC 30m | {now_utc.strftime('%Y-%m-%d %H:%M UTC')}",
             f"Window: {'IN 0700-1600' if in_window else 'OUTSIDE 0700-1600'}",
             line,
         ]
@@ -176,4 +184,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-    
