@@ -1,17 +1,14 @@
 import json
 import os
-import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
 
-def _http_get_json(url: str, params: dict[str, object] | None = None, timeout: int = 20) -> dict:
+def _http_get_json(url: str, params: dict[str, object] | None = None, timeout: int = 20) -> list | dict:
     if params:
-        query = urllib.parse.urlencode(params)
-        sep = "&" if "?" in url else "?"
-        url = f"{url}{sep}{query}"
-    req = urllib.request.Request(url, headers={"User-Agent": "TradeBuddy/1.0"})
+        url = f"{url}?{urllib.parse.urlencode(params)}"
+    req = urllib.request.Request(url, headers={"User-Agent": "TradeBuddy/2.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -21,51 +18,36 @@ def _http_post_json(url: str, payload: dict[str, object], timeout: int = 20) -> 
     req = urllib.request.Request(
         url,
         data=body,
-        headers={
-            "Content-Type": "application/json",
-            "User-Agent": "TradeBuddy/1.0",
-        },
+        headers={"Content-Type": "application/json", "User-Agent": "TradeBuddy/2.0"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def parse_utc_candle_time(ts: str) -> datetime | None:
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
-        try:
-            return datetime.strptime(ts, fmt).replace(tzinfo=timezone.utc)
-        except ValueError:
-            continue
-    return None
-
-
-def fetch_twelvedata_30m(pair: str, outputsize: int = 30) -> list[dict]:
-    api_key = os.getenv("TWELVEDATA_API_KEY", "").strip()
-    if not api_key:
-        return []
-    data = _http_get_json(
-        "https://api.twelvedata.com/time_series",
+def fetch_binance_btc_30m(limit: int = 30, testnet: bool = False) -> list[dict]:
+    base = "https://testnet.binance.vision" if testnet else "https://api.binance.com"
+    rows = _http_get_json(
+        f"{base}/api/v3/klines",
         params={
-            "symbol": pair,
-            "interval": "30min",
-            "outputsize": outputsize,
-            "timezone": "UTC",
-            "apikey": api_key,
+            "symbol": "BTCUSDT",
+            "interval": "30m",
+            "limit": limit,
         },
-        timeout=20,
     )
-    values = data.get("values") or []
     candles = []
-    for row in reversed(values):
+    # Binance returns chronological order: [open_time, open, high, low, close, volume, ...]
+    for r in rows:
+        ts_ms = int(r[0])
+        ts_str = datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         candles.append(
             {
-                "time": row["datetime"],
-                "open": float(row["open"]),
-                "high": float(row["high"]),
-                "low": float(row["low"]),
-                "close": float(row["close"]),
-                "volume": float(row.get("volume") or 1.0),
+                "time": ts_str,
+                "open": float(r[1]),
+                "high": float(r[2]),
+                "low": float(r[3]),
+                "close": float(r[4]),
+                "volume": float(r[5]),
             }
         )
     return candles
@@ -103,6 +85,14 @@ def range_poc_amd_state(
     return state, lo, hi, poc, latest["close"], vorr9
 
 
+def format_ref_levels(state: str, lo: float, hi: float, poc: float) -> str:
+    if state == "BULLISH AMD":
+        return f" | Ref SL: <{lo:.2f} | Ref TP1: {poc:.2f} TP2: {hi:.2f}"
+    if state == "BEARISH AMD":
+        return f" | Ref SL: >{hi:.2f} | Ref TP1: {poc:.2f} TP2: {lo:.2f}"
+    return ""
+
+
 def send_telegram(text: str) -> None:
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
@@ -110,67 +100,44 @@ def send_telegram(text: str) -> None:
         print("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID; skipping send.")
         return
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    _http_post_json(url, {"chat_id": chat_id, "text": text}, timeout=20)
+    _http_post_json(url, {"chat_id": chat_id, "text": text})
 
 
 def main() -> None:
     now_utc = datetime.now(timezone.utc)
     in_window = 7 <= now_utc.hour < 16
     send_heartbeat = os.getenv("SEND_HEARTBEAT", "1") == "1"
+    use_testnet = os.getenv("BINANCE_TESTNET", "0") == "1"
 
-    lines = [
-        f"Trade Buddy 30m | {now_utc.strftime('%Y-%m-%d %H:%M UTC')}",
+    candles = fetch_binance_btc_30m(limit=30, testnet=use_testnet)
+    if len(candles) < 2:
+        print("BTCUSDT: NO DATA")
+        return
+
+    state, lo, hi, poc, close, vorr9 = range_poc_amd_state(candles)
+    ts = candles[-1]["time"]
+    feed_tag = "TESTNET" if use_testnet else "BINANCE"
+
+    line = (
+        f"BTCUSDT ({ts}) [{feed_tag}]: {state} | R:{lo:.2f}-{hi:.2f} | "
+        f"PoC:{poc:.2f} | V9:{vorr9:.2f} | C:{close:.2f}"
+    )
+    if state != "NO SETUP":
+        line += format_ref_levels(state, lo, hi, poc)
+
+    msg = "\n".join([
+        f"Trade Buddy BTC 30m | {now_utc.strftime('%Y-%m-%d %H:%M UTC')}",
         f"Window: {'IN 0700-1600' if in_window else 'OUTSIDE 0700-1600'}",
-    ]
+        line,
+    ])
+    print(msg)
 
-    feeds = []
-    for pair in ("BTC/USD", "XAU/USD", "EUR/USD"):
-        if feeds:
-            time.sleep(20)
-        label = "BTCUSD" if pair == "BTC/USD" else pair
-        try:
-            candles = fetch_twelvedata_30m(pair)
-        except Exception as exc:
-            print(f"Fetch error for {label}: {exc}")
-            candles = []
-        feeds.append((label, candles))
-
-    triggered = []
-    for label, candles in feeds:
-        if len(candles) < 2:
-            line = f"{label}: NO DATA"
-            lines.append(line)
-            print(line)
-            continue
-
-        state, lo, hi, poc, close, vorr9 = range_poc_amd_state(candles)
-        fmt = ".5f" if label == "EUR/USD" else ".2f"
-        ts = candles[-1]["time"]
-        candle_dt = parse_utc_candle_time(ts)
-        skew_seconds = (candle_dt - now_utc).total_seconds() if candle_dt else 0.0
-        is_future = skew_seconds > 300
-        flag = " [FUTURE_TS]" if is_future else ""
-
-        line = (
-            f"{label} ({ts}{flag}): {state} | R:{lo:{fmt}}-{hi:{fmt}} | "
-            f"PoC:{poc:{fmt}} | V9:{vorr9:{fmt}} | C:{close:{fmt}}"
-        )
-        lines.append(line)
-        print(line)
-
-        if state != "NO SETUP" and not is_future:
-            triggered.append(label)
-
-    if in_window and triggered:
-        send_telegram("\n".join(lines))
-        print("Sent alert for:", ", ".join(triggered))
+    if in_window and state != "NO SETUP":
+        send_telegram(msg)
     elif in_window and send_heartbeat:
-        send_telegram("\n".join(lines) + "\nStatus: NO SETUP (heartbeat)")
-        print("Sent heartbeat status.")
-    else:
-        print("No alert sent (outside window, future candle, or no setup).")
+        send_telegram(msg + "\nStatus: NO SETUP (heartbeat)")
 
 
 if __name__ == "__main__":
     main()
-        
+    
