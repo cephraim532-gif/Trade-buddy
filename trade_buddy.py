@@ -5,10 +5,12 @@ import urllib.request
 from datetime import datetime, timezone
 
 
-def _http_get_json(url: str, params: dict[str, object] | None = None, timeout: int = 20) -> list | dict:
+def _http_get_json(
+    url: str, params: dict[str, object] | None = None, timeout: int = 20
+) -> list | dict:
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
-    req = urllib.request.Request(url, headers={"User-Agent": "TradeBuddy/2.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "TradeBuddy/2.1"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -18,34 +20,33 @@ def _http_post_json(url: str, payload: dict[str, object], timeout: int = 20) -> 
     req = urllib.request.Request(
         url,
         data=body,
-        headers={"Content-Type": "application/json", "User-Agent": "TradeBuddy/2.0"},
+        headers={"Content-Type": "application/json", "User-Agent": "TradeBuddy/2.1"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def fetch_binance_btc_30m(limit: int = 30, testnet: bool = False) -> list[dict]:
-    base = "https://testnet.binance.vision" if testnet else "https://api.binance.com"
+def fetch_coinbase_btc_30m(limit: int = 30) -> list[dict]:
     rows = _http_get_json(
-        f"{base}/api/v3/klines",
-        params={
-            "symbol": "BTCUSDT",
-            "interval": "30m",
-            "limit": limit,
-        },
+        "https://api.exchange.coinbase.com/products/BTC-USD/candles",
+        params={"granularity": 1800},
     )
+    if not isinstance(rows, list):
+        return []
+    # Coinbase returns [time, low, high, open, close, volume] newest-first
+    trimmed = list(reversed(rows[:limit]))
     candles = []
-    # Binance returns chronological order: [open_time, open, high, low, close, volume, ...]
-    for r in rows:
-        ts_ms = int(r[0])
-        ts_str = datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    for r in trimmed:
+        ts_str = datetime.fromtimestamp(int(r[0]), tz=timezone.utc).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
         candles.append(
             {
                 "time": ts_str,
-                "open": float(r[1]),
+                "low": float(r[1]),
                 "high": float(r[2]),
-                "low": float(r[3]),
+                "open": float(r[3]),
                 "close": float(r[4]),
                 "volume": float(r[5]),
             }
@@ -107,29 +108,29 @@ def main() -> None:
     now_utc = datetime.now(timezone.utc)
     in_window = 7 <= now_utc.hour < 16
     send_heartbeat = os.getenv("SEND_HEARTBEAT", "1") == "1"
-    use_testnet = os.getenv("BINANCE_TESTNET", "0") == "1"
 
-    candles = fetch_binance_btc_30m(limit=30, testnet=use_testnet)
+    candles = fetch_coinbase_btc_30m(limit=30)
     if len(candles) < 2:
         print("BTCUSDT: NO DATA")
         return
 
     state, lo, hi, poc, close, vorr9 = range_poc_amd_state(candles)
     ts = candles[-1]["time"]
-    feed_tag = "TESTNET" if use_testnet else "BINANCE"
 
     line = (
-        f"BTCUSDT ({ts}) [{feed_tag}]: {state} | R:{lo:.2f}-{hi:.2f} | "
+        f"BTCUSDT ({ts}) [COINBASE]: {state} | R:{lo:.2f}-{hi:.2f} | "
         f"PoC:{poc:.2f} | V9:{vorr9:.2f} | C:{close:.2f}"
     )
     if state != "NO SETUP":
         line += format_ref_levels(state, lo, hi, poc)
 
-    msg = "\n".join([
-        f"Trade Buddy BTC 30m | {now_utc.strftime('%Y-%m-%d %H:%M UTC')}",
-        f"Window: {'IN 0700-1600' if in_window else 'OUTSIDE 0700-1600'}",
-        line,
-    ])
+    msg = "\n".join(
+        [
+            f"Trade Buddy BTC 30m | {now_utc.strftime('%Y-%m-%d %H:%M UTC')}",
+            f"Window: {'IN 0700-1600' if in_window else 'OUTSIDE 0700-1600'}",
+            line,
+        ]
+    )
     print(msg)
 
     if in_window and state != "NO SETUP":
@@ -140,4 +141,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-    
+               
