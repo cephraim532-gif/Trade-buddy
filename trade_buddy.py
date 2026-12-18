@@ -35,6 +35,7 @@ def fetch_twelvedata_30m(symbol: str, outputsize: int = 24) -> list[dict]:
         "symbol": symbol,
         "interval": "30min",
         "outputsize": outputsize,
+        "timezone": "UTC",
         "apikey": TD_KEY,
     })
     data = http_get_json(f"https://api.twelvedata.com/time_series?{params}")
@@ -51,6 +52,15 @@ def fetch_twelvedata_30m(symbol: str, outputsize: int = 24) -> list[dict]:
         }
         for row in values
     ]
+
+
+def parse_utc_candle_time(ts: str) -> datetime | None:
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(ts, fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return None
 
 
 def calc_vorr9(candles: list[dict], length: int = VORR9_LOOKBACK) -> float:
@@ -101,21 +111,24 @@ def main() -> None:
         state, lo, hi, poc, close, vorr9 = range_poc_amd(candles)
         fmt = ".5f" if label == "EUR/USD" else ".2f"
         ts = candles[-1]["time"]
+        candle_dt = parse_utc_candle_time(ts)
+        is_future = candle_dt is not None and candle_dt > now_utc
+        flag = " [FUTURE_TS]" if is_future else ""
         lines.append(
-            f"{label} ({ts}): {state} | R:{lo:{fmt}}-{hi:{fmt}} | "
+            f"{label} ({ts}{flag}): {state} | R:{lo:{fmt}}-{hi:{fmt}} | "
             f"PoC:{poc:{fmt}} | V9:{vorr9:{fmt}} | C:{close:{fmt}}"
         )
         print(lines[-1])
-        if state != "NO SETUP":
+        if state != "NO SETUP" and not is_future:
             triggered.append(label)
 
     if in_window and triggered:
         send_telegram("\n".join(lines))
         print("Sent alert for:", ", ".join(triggered))
     else:
-        print("No alert sent (outside window or no setup).")
+        print("No alert sent (outside window, future candle, or no setup).")
 
 
 if __name__ == "__main__":
     main()
-        
+            
