@@ -21,5 +21,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+          BINANCE_WEBHOOK_URL: ${{ secrets.BINANCE_WEBHOOK_URL }}
+          BINANCE_WEBHOOK_SECRET: ${{ secrets.BINANCE_WEBHOOK_SECRET }}
         run: python trade_buddy.py
         
