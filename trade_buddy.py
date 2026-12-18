@@ -1,5 +1,6 @@
 import json
 import os
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -10,9 +11,13 @@ def _http_get_json(
 ) -> list | dict:
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
-    req = urllib.request.Request(url, headers={"User-Agent": "TradeBuddy/2.1"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    req = urllib.request.Request(url, headers={"User-Agent": "TradeBuddy/2.2"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:300]
+        raise RuntimeError(f"HTTP {exc.code} from {url}: {detail}") from exc
 
 
 def _http_post_json(url: str, payload: dict[str, object], timeout: int = 20) -> dict:
@@ -20,7 +25,7 @@ def _http_post_json(url: str, payload: dict[str, object], timeout: int = 20) -> 
     req = urllib.request.Request(
         url,
         data=body,
-        headers={"Content-Type": "application/json", "User-Agent": "TradeBuddy/2.1"},
+        headers={"Content-Type": "application/json", "User-Agent": "TradeBuddy/2.2"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -34,7 +39,6 @@ def fetch_coinbase_btc_30m(limit: int = 30) -> list[dict]:
     )
     if not isinstance(rows, list):
         return []
-    # Coinbase returns [time, low, high, open, close, volume] newest-first
     trimmed = list(reversed(rows[:limit]))
     candles = []
     for r in trimmed:
@@ -49,6 +53,30 @@ def fetch_coinbase_btc_30m(limit: int = 30) -> list[dict]:
                 "open": float(r[3]),
                 "close": float(r[4]),
                 "volume": float(r[5]),
+            }
+        )
+    return candles
+
+
+def fetch_cryptocompare_btc_30m(limit: int = 30) -> list[dict]:
+    data = _http_get_json(
+        "https://min-api.cryptocompare.com/data/v2/histohour",
+        params={"fsym": "BTC", "tsym": "USD", "limit": limit},
+    )
+    rows = ((data or {}).get("Data") or {}).get("Data") or []
+    candles = []
+    for r in rows:
+        ts_str = datetime.fromtimestamp(int(r["time"]), tz=timezone.utc).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+        candles.append(
+            {
+                "time": ts_str,
+                "low": float(r["low"]),
+                "high": float(r["high"]),
+                "open": float(r["open"]),
+                "close": float(r["close"]),
+                "volume": float(r.get("volumeto") or r.get("volumefrom") or 1.0),
             }
         )
     return candles
@@ -109,7 +137,14 @@ def main() -> None:
     in_window = 7 <= now_utc.hour < 16
     send_heartbeat = os.getenv("SEND_HEARTBEAT", "1") == "1"
 
-    candles = fetch_coinbase_btc_30m(limit=30)
+    source = "COINBASE"
+    try:
+        candles = fetch_coinbase_btc_30m(limit=30)
+    except Exception as exc:
+        print(f"Coinbase error: {exc}")
+        candles = fetch_cryptocompare_btc_30m(limit=30)
+        source = "CRYPTOCOMPARE_1H"
+
     if len(candles) < 2:
         print("BTCUSDT: NO DATA")
         return
@@ -118,7 +153,7 @@ def main() -> None:
     ts = candles[-1]["time"]
 
     line = (
-        f"BTCUSDT ({ts}) [COINBASE]: {state} | R:{lo:.2f}-{hi:.2f} | "
+        f"BTCUSDT ({ts}) [{source}]: {state} | R:{lo:.2f}-{hi:.2f} | "
         f"PoC:{poc:.2f} | V9:{vorr9:.2f} | C:{close:.2f}"
     )
     if state != "NO SETUP":
@@ -126,7 +161,7 @@ def main() -> None:
 
     msg = "\n".join(
         [
-            f"Trade Buddy BTC 30m | {now_utc.strftime('%Y-%m-%d %H:%M UTC')}",
+            f"Trade Buddy BTC | {now_utc.strftime('%Y-%m-%d %H:%M UTC')}",
             f"Window: {'IN 0700-1600' if in_window else 'OUTSIDE 0700-1600'}",
             line,
         ]
@@ -141,4 +176,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-               
+    
