@@ -26,21 +26,6 @@ def send_telegram(text: str) -> None:
         resp.read()
 
 
-def fetch_binance_30m(limit: int = 24) -> list[dict]:
-    url = f"https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=30m&limit={limit}"
-    rows = http_get_json(url)
-    return [
-        {
-            "time": int(r[0]),
-            "high": float(r[2]),
-            "low": float(r[3]),
-            "close": float(r[4]),
-            "volume": float(r[5]),
-        }
-        for r in rows
-    ]
-
-
 def fetch_twelvedata_30m(symbol: str, outputsize: int = 24) -> list[dict]:
     if not TD_KEY:
         raise RuntimeError("Missing TWELVEDATA_API_KEY")
@@ -94,10 +79,12 @@ def main() -> None:
         f"Trade Buddy 30m | {now_utc.strftime('%Y-%m-%d %H:%M UTC')}",
         f"Window: {'IN 0700-1600' if in_window else 'OUTSIDE 0700-1600'}",
     ]
-    feeds = [("BTCUSD", fetch_binance_30m(24))]
-    for pair in ("XAU/USD", "EUR/USD"):
-        time.sleep(9)
-        feeds.append((pair, fetch_twelvedata_30m(pair, 24)))
+    feeds = []
+    for pair in ("BTC/USD", "XAU/USD", "EUR/USD"):
+        if feeds:
+            time.sleep(20)
+        label = "BTCUSD" if pair == "BTC/USD" else pair
+        feeds.append((label, fetch_twelvedata_30m(pair, 24)))
 
     triggered = []
     for label, candles in feeds:
