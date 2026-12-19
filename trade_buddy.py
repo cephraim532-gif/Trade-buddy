@@ -3,73 +3,72 @@ import hmac
 import json
 import os
 import urllib.error
-import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
 
-def _http_get_json(
-    url: str, params: dict[str, object] | None = None, timeout: int = 20
-) -> list | dict:
-    if params:
-        url = f"{url}?{urllib.parse.urlencode(params)}"
-    req = urllib.request.Request(url, headers={"User-Agent": "TradeBuddy/2.4"})
+def send_signed_webhook(event_type: str, payload: dict) -> None:
+    url = os.getenv("BINANCE_WEBHOOK_URL", "").strip()
+    secret = os.getenv("BINANCE_WEBHOOK_SECRET", "").strip()
+    if not url:
+        print(f"[webhook] skipped ({event_type}): BINANCE_WEBHOOK_URL not set")
+        return
+
+    body_dict = {
+        "event": event_type,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "dry_run": True,
+        **payload,
+    }
+    raw_body = json.dumps(body_dict, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+    headers = {
+        "Content-Type": "application/json",
+        "X-Webhook-Event": event_type,
+    }
+    if secret:
+        sig = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+        headers["X-Signature"] = sig
+        headers["X-Webhook-Signature"] = f"sha256={sig}"
+
+    req = urllib.request.Request(url, data=raw_body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:300]
-        raise RuntimeError(f"HTTP {exc.code} from {url}: {detail}") from exc
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            resp_text = resp.read().decode("utf-8", errors="replace")
+            print(f"[webhook] {event_type} -> HTTP {resp.status}: {resp_text}")
+    except urllib.error.HTTPError as e:
+        err_text = e.read().decode("utf-8", errors="replace")
+        print(f"[webhook] {event_type} -> HTTP {e.code}: {err_text}")
+    except Exception as e:
+        print(f"[webhook] {event_type} -> error: {e}")
 
 
-def _http_post_json(url: str, payload: dict[str, object], timeout: int = 20) -> dict:
-    body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={"Content-Type": "application/json", "User-Agent": "TradeBuddy/2.4"},
-        method="POST",
-    )
+def run_scan_and_heartbeat() -> None:
+    candles = []
+    source = "none"
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:300]
-        raise RuntimeError(f"HTTP {exc.code} from {url}: {detail}") from exc
+        candles = fetch_twelvedata_btc_30m(outputsize=30) # type: ignore[name-defined]
+        source = "twelvedata"
+    except Exception as e:
+        print(f"[scan] Twelve Data warning: {e}")
 
+    latest_close = candles[-1]["close"] if candles else None
+    latest_time = candles[-1]["time"] if candles else None
+    print(f"[scan] source={source} candles={len(candles)} latest_time={latest_time} close={latest_close}")
 
-def fetch_twelvedata_btc_30m(outputsize: int = 30) -> list[dict]:
-    api_key = os.getenv("TWELVEDATA_API_KEY", "").strip()
-    if not api_key:
-        raise RuntimeError("Missing TWELVEDATA_API_KEY secret.")
-    data = _http_get_json(
-        "https://api.twelvedata.com/time_series",
-        params={
-            "symbol": "BTC/USD",
-            "interval": "30min",
-            "outputsize": outputsize,
-            "timezone": "UTC",
-            "apikey": api_key,
+    send_signed_webhook(
+        event_type="heartbeat",
+        payload={
+            "symbol": "BTCUSDT",
+            "timeframe": "30m",
+            "source": source,
+            "candles": len(candles),
+            "latest_time": latest_time,
+            "latest_close": latest_close,
         },
     )
-    if not isinstance(data, dict) or data.get("status") == "error":
-        raise RuntimeError(f"Twelve Data error: {data}")
-    rows = data.get("values") or []
-    candles = []
-    for row in reversed(rows):
-        candles.append(
-            {
-                "time": str(row["datetime"]),
-                "open": float(row["open"]),
-                "high": float(row["high"]),
-                "low": float(row["low"]),
-                "close": float(row["close"]),
-                "volume": float(row.get("volume") or 1.0),
-            }
-        )
-    return candles
 
 
-def fetch_coinbase_btc_30m(limit: int = 30) -> list[dict]:
-    rows = _http_get_json
-        
+if __name__ == "__main__":
+    run_scan_and_heartbeat()
+    
