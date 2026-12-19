@@ -1,8 +1,55 @@
 import json
 import os
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+
+
+def _http_get_json(url: str, params: dict[str, object]) -> dict:
+    query = urllib.parse.urlencode(params)
+    full_url = f"{url}?{query}" if query else url
+    req = urllib.request.Request(full_url, headers={"User-Agent": "TradeBuddy/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {e.code}: {body}") from e
+
+
+def fetch_twelvedata_btc_30m(outputsize: int = 60) -> list[dict]:
+    api_key = os.getenv("TWELVEDATA_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("Missing TWELVEDATA_API_KEY")
+
+    data = _http_get_json(
+        "https://api.twelvedata.com/time_series",
+        params={
+            "symbol": "BTC/USD",
+            "interval": "30min",
+            "outputsize": outputsize,
+            "timezone": "UTC",
+            "apikey": api_key,
+        },
+    )
+    if not isinstance(data, dict) or data.get("status") == "error":
+        raise RuntimeError(f"Twelve Data error: {data}")
+
+    rows = data.get("values") or []
+    candles = []
+    for row in reversed(rows):
+        candles.append(
+            {
+                "time": str(row["datetime"]),
+                "open": float(row["open"]),
+                "high": float(row["high"]),
+                "low": float(row["low"]),
+                "close": float(row["close"]),
+                "volume": float(row.get("volume") or 0.0),
+            }
+        )
+    return candles
 
 
 def send_telegram_message(text: str) -> None:
@@ -31,7 +78,7 @@ def compute_ema(values: list[float], period: int) -> list[float]:
 
 
 def run_signal_scan() -> None:
-    candles = fetch_twelvedata_btc_30m(outputsize=60)  # type: ignore[name-defined]
+    candles = fetch_twelvedata_btc_30m(outputsize=60)
     closes = [float(c["close"]) for c in candles]
     if len(closes) < 25:
         print(f"[scan] not enough candles ({len(closes)})")
@@ -40,51 +87,5 @@ def run_signal_scan() -> None:
     ema9 = compute_ema(closes, 9)
     ema21 = compute_ema(closes, 21)
 
-    prev_diff = ema9[-2] - ema21[-2]
-    curr_diff = ema9[-1] - ema21[-1]
-    latest_time = candles[-1]["time"]
-    latest_close = closes[-1]
 
-    print(f"[scan] 30m close={latest_close} ema9={ema9[-1]:.2f} ema21={ema21[-1]:.2f} time={latest_time}")
-
-    signal = None
-    if prev_diff <= 0 and curr_diff > 0:
-        signal = "BUY"
-    elif prev_diff >= 0 and curr_diff < 0:
-        signal = "SELL"
-
-    # Deduplicate per candle close so a manual re-run doesn't spam the same alert
-    state_file = ".last_signal.json"
-    last_key = ""
-    if os.path.exists(state_file):
-        try:
-            with open(state_file, "r", encoding="utf-8") as f:
-                last_key = json.load(f).get("key", "")
-        except Exception:
-            last_key = ""
-
-    if signal:
-        key = f"{latest_time}:{signal}"
-        if key == last_key:
-            print(f"[signal] already alerted for {key}")
-            return
-
-        now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        msg = (
-            f"Trade Buddy Alert — {signal} BTC/USD (30m)\n"
-            f"Price: {latest_close}\n"
-            f"EMA9: {ema9[-1]:.2f} | EMA21: {ema21[-1]:.2f}\n"
-            f"Candle: {latest_time}\n"
-            f"Time: {now_utc}\n"
-            f"Check Exness chart & risk before entering."
-        )
-        send_telegram_message(msg)
-        with open(state_file, "w", encoding="utf-8") as f:
-            json.dump({"key": key}, f)
-    else:
-        print("[signal] no fresh EMA9/EMA21 crossover")
-
-
-if __name__ == "__main__":
-    run_signal_scan()
     
