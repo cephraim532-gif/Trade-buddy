@@ -23,5 +23,5 @@ jobs:
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
           BINANCE_WEBHOOK_URL: ${{ secrets.BINANCE_WEBHOOK_URL }}
           BINANCE_WEBHOOK_SECRET: ${{ secrets.BINANCE_WEBHOOK_SECRET }}
-        run: python trade_buddy.py
+        run: python -u trade_buddy.py
         
